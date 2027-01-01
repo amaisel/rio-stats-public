@@ -867,7 +867,7 @@ def _baseline_label(b: Baselines | None, kind: str) -> dict:
     """What a game was measured against. `scoring` is there once your games against this
     kind of opponent set the level; without any, the pool's own scoring was used."""
     if not b:
-        return {"label": "default MLB-style weights (run `rio sync-community`)", "games": 0, "opponent": kind}
+        return {"label": "default MLB-style weights (run `rio baselines`)", "games": 0, "opponent": kind}
     scoring = b.pool.get("scoring")
     return {"label": b.pool["label"], "games": b.pool["games"], "weights": b.weights.source, "opponent": kind,
             "scoring": scoring and {**scoring, "label": f"your games vs {OPPONENT_NAMES[kind]}"}}

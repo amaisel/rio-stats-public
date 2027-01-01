@@ -1,4 +1,6 @@
+import json
 from contextlib import closing
+from random import Random
 
 import pytest
 from fastapi.testclient import TestClient
@@ -6,7 +8,7 @@ from fastapi.testclient import TestClient
 from rio_stats import cli
 from rio_stats.baselines import load
 from rio_stats.db import connect
-from rio_stats.demo import DEMO_TEAM, OPPONENTS, prepare_demo
+from rio_stats.demo import DEMO_TEAM, OPPONENTS, make_game, prepare_demo
 from rio_stats.server import create_app
 
 
@@ -59,3 +61,38 @@ def test_default_server_ignores_local_configuration(monkeypatch):
     with pytest.raises(SystemExit) as error:
         cli.main(["serve", "--local", "--host", "0.0.0.0"])
     assert error.value.code == 2
+
+
+def test_local_cli_imports_decoded_games_and_fits_baselines(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RIO_STATS_DIR", str(tmp_path))
+    monkeypatch.setenv("RIO_GAMES_DIR", str(tmp_path))
+    monkeypatch.setenv("RIO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("RIO_ME", DEMO_TEAM)
+    rng = Random(42)
+    game = make_game(1, rng)
+    (tmp_path / "decoded.example.json").write_text(json.dumps(game))
+    raw = make_game(2, rng)
+    raw["Events"][0]["Result of AB"] = 0
+    (tmp_path / "decoded.raw.json").write_text(json.dumps(raw))
+
+    cli.main(["ingest"])
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"new_game_ids": [1], "skipped": ["decoded.raw.json"]}
+    assert "Raw numeric codes are unsupported" in output.err
+
+    # Remove the rejected test input before recalculating the local model.
+    (tmp_path / "decoded.raw.json").unlink()
+    cli.main(["baselines"])
+    result = json.loads(capsys.readouterr().out)
+    assert result["pool"]["games"] == 1
+    assert result["re24"]
+    baseline = load(tmp_path / "data" / "baselines.json").main
+    assert baseline.xba
+    assert baseline.run_dist
+
+
+def test_cli_rejects_raw_community_sync(capsys):
+    with pytest.raises(SystemExit) as error:
+        cli.main(["sync-community"])
+    assert error.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err

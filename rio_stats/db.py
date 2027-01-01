@@ -20,7 +20,6 @@ EXTRA_DDL = """
 CREATE TABLE IF NOT EXISTS ingest_log (
     file_path TEXT PRIMARY KEY, mtime_ns INTEGER, sha1 TEXT, game_id INTEGER, ingested_at INTEGER
 );
-CREATE TABLE IF NOT EXISTS sync_log (game_id INTEGER PRIMARY KEY, fetched_at INTEGER, status TEXT);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS events_game ON events(game_id);
 CREATE INDEX IF NOT EXISTS char_games_char ON char_games(char);

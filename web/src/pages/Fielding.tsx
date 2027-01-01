@@ -188,7 +188,7 @@ export function Fielding() {
                 </div>
                 {d.rows.length ? (
                   <StatTable rows={allRows ? d.rows : kept} columns={columns(whose, has)} initialSort="best" rowKey={(r) => `${r.char}:${r.pos}`} phone={["char", "pos", "best"]}
-                             caption={`Rates are fielding runs per 100 batters. Best guess is regressed toward the community over ${d.k.batters} batters${hasCommunity ? "" : " (toward average until the community table exists)"}. A small "m" after errors counts misplays.${missing.length ? ` No ${missing.join(", ")} columns yet: they fill in once the Mac runs rio baselines.` : ""}`} />
+                             caption={`Rates are fielding runs per 100 batters. Best guess is regressed toward the community over ${d.k.batters} batters${hasCommunity ? "" : " (toward average until the community table exists)"}. A small "m" after errors counts misplays.${missing.length ? ` No ${missing.join(", ")} columns yet: run rio baselines to estimate them.` : ""}`} />
                 ) : <p className="muted">No fielding plays yet.</p>}
                 {folded > 0 && (
                   <button className="linkish small show-more" aria-expanded={allRows} onClick={() => setAllRows(!allRows)}>
@@ -219,7 +219,7 @@ export function Fielding() {
                   Each character's best spot is boxed; pale cells have under {source === "community" ? d.min_batters : 30} batters and aren't boxed.
                 </p>
                 {source === "community" && !hasCommunity ? (
-                  <p className="empty-state">No community fielding table yet. Run <code>uv run rio baselines</code> to build it.</p>
+                  <p className="empty-state">No community fielding table is available for this dataset.</p>
                 ) : <PositionGrid data={d} source={source} everyone={everyone} />}
               </section>
             </>

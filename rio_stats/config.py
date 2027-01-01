@@ -13,7 +13,6 @@ class Settings:
     me: str
     data_dir: Path
     port: int
-    api_base: str
     games_dir: Path
 
     @property
@@ -47,6 +46,5 @@ def get_settings() -> Settings:
         me=os.environ.get("RIO_ME", ""),
         data_dir=data_dir,
         port=int(os.environ.get("RIO_PORT", "8765")),
-        api_base=os.environ.get("RIO_API_BASE", "https://api.projectrio.app"),
         games_dir=games_dir,
     )

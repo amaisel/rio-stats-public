@@ -139,7 +139,7 @@ function Arsenal({ b }: { b: PitchingBreakdown }) {
         {t.thrown < b.arsenal.thin_thrown && (
           <p className="small muted">Only {t.thrown} thrown: too few to read much into.</p>
         )}
-        {!b.has_xba && <p className="small muted">No xBA yet: it needs the community baselines (<code>rio baselines</code>).</p>}
+        {!b.has_xba && <p className="small muted">No xBA yet: fit a reference model with <code>rio baselines</code>.</p>}
       </div>
 
       <details className="ars-table">
@@ -335,7 +335,7 @@ function Sequencing({ b }: { b: PitchingBreakdown }) {
         )}
       </div>
       {b.has_xba ? <DotPlot b={b} solidOnly={!everyDot} /> : (
-        <p className="muted small">The dot plot places each pitch by xBA against, which needs the community baselines (<code>rio baselines</code>).</p>
+        <p className="muted small">The dot plot places each pitch by xBA against, using the reference model (<code>rio baselines</code>).</p>
       )}
       <p className="small muted">
         xBA against = expected hits per at-bat that ended on that pitch: a strikeout is 0, a ball in play its contact

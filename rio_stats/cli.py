@@ -4,10 +4,10 @@ import argparse
 import json
 import sqlite3
 import sys
-from dataclasses import asdict
+from contextlib import closing
 
 from . import career, queries
-from .baselines import load
+from .baselines import ALL_POOL, BaselineSet, compute_baselines, load, save
 from .config import get_settings
 from .db import connect
 from .ingest import ensure_fresh, ingest
@@ -38,8 +38,8 @@ def _audit(args, s) -> None:
         ensure_fresh(s)
     path = s.local_db if which == "local" else s.community_db
     if not path.exists():
-        print(f"rio: {path} does not exist; run `rio {'sync-community' if which == 'community' else 'ingest'}` first",
-              file=sys.stderr)
+        hint = "supply an existing community database" if which == "community" else "run `rio ingest` first"
+        print(f"rio: {path} does not exist; {hint}", file=sys.stderr)
         sys.exit(2)
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
@@ -151,13 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--db", choices=("local", "community"), default="local")
     g = sub.add_parser("ingest", help="ingest local stat files")
     g.add_argument("--rebuild", action="store_true")
-    g = sub.add_parser("sync-community", help="pull community games from the Project Rio API")
-    g.add_argument("--limit", type=int, default=2000, help="newest N matching games (default 2000)")
-    g.add_argument("--since", help="only games that ended on or after this local date (YYYY-MM-DD)")
-    g.add_argument("--mode", help="tag set id or name (79 = Base Game + QoL; -1 = no mode = 79)")
-    g.add_argument("--backfill-landing", action="store_true",
-                   help="instead, re-fetch landing data (fielders) for community games that lack it")
-    sub.add_parser("baselines", help="recompute baselines (and count community games without fielder data)")
+    sub.add_parser("baselines", help="fit statistical baselines from your decoded imports")
     g = sub.add_parser("serve", help="run the synthetic demo or serve your own files locally")
     g.add_argument("--port", type=int)
     g.add_argument("--host", default="127.0.0.1", help="bind address for the synthetic demo")
@@ -186,40 +180,19 @@ def _run(args, s) -> None:
     if cmd == "ingest":
         res = ingest(s, rebuild=args.rebuild)
         return _emit({"new_game_ids": res.new_game_ids, "skipped": res.skipped})
-    if cmd == "sync-community":
-        from . import community
-
-        if args.backfill_landing:
-            if args.since or args.mode:
-                print("rio: --backfill-landing takes no --since or --mode", file=sys.stderr)
-                sys.exit(2)
-            try:
-                filled = community.backfill_landing(
-                    s, progress=lambda i, n: print(f"\r{i}/{n} games", end="", file=sys.stderr))
-            except community.SyncLocked as exc:
-                print(f"rio: {exc}", file=sys.stderr)
-                sys.exit(1)
-            print(file=sys.stderr)
-            return _emit(asdict(filled))
-        try:
-            res = community.sync(s, limit=args.limit, since=args.since, mode=args.mode,
-                                 progress=lambda i, n: print(f"\r{i}/{n}", end="", file=sys.stderr))
-        except (community.SyncLocked, community.ApiError, ValueError) as exc:
-            print(f"rio: {exc}", file=sys.stderr)
-            sys.exit(1)
-        print(file=sys.stderr)
-        return _emit({"new": res.new, "failed": res.failed})
     if cmd == "baselines":
-        from .community import fielder_coverage, refresh_baselines
-
-        bs = refresh_baselines(s)
-        b = bs.main
-        fielders = fielder_coverage(connect(s.community_db))
-        if fielders["without_fielders"]:
-            print(f"rio: {fielders['without_fielders']} of {fielders['games']} community games have no fielder "
-                  "data; `rio sync-community --backfill-landing` fetches it", file=sys.stderr)
-        return _emit({"pool": b.pool, "weights": b.weights.to_dict(), "fip_const": b.fip_const,
-                      "re24": b.re24, "pools": queries.pool_summary(bs), "community_fielder_data": fielders})
+        ensure_fresh(s)
+        with closing(connect(s.local_db)) as conn:
+            if not conn.execute("SELECT 1 FROM games LIMIT 1").fetchone():
+                print("rio: import decoded Project Rio games before fitting baselines", file=sys.stderr)
+                sys.exit(1)
+            baseline = compute_baselines([conn], tag_set=None)
+        baseline.pool["label"] = "local games"
+        baseline.weights.source = "local games"
+        bs = BaselineSet(pools={ALL_POOL: baseline})
+        save(bs, s.baselines_path)
+        return _emit({"pool": baseline.pool, "weights": baseline.weights.to_dict(),
+                      "re24": baseline.re24, "fip_const": baseline.fip_const})
     if cmd == "audit":
         return _audit(args, s)
     if cmd == "sql":
@@ -227,7 +200,7 @@ def _run(args, s) -> None:
         if args.db == "local":
             ensure_fresh(s)
         if not path.exists():
-            hint = "run `rio sync-community` first" if args.db == "community" else "run `rio ingest` first"
+            hint = "supply an existing community database" if args.db == "community" else "run `rio ingest` first"
             print(f"rio: {path} does not exist; {hint}", file=sys.stderr)
             sys.exit(2)
         try:

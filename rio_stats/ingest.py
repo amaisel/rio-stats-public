@@ -65,7 +65,7 @@ def ingest(settings: Settings, *, rebuild: bool = False) -> IngestResult:
     for gid, cands in sorted(candidates.items()):
         path, _, _, d = max(cands, key=lambda c: len(c[3].get("Events") or []))
         try:
-            rec = parse_game(d, source="local", me=settings.me, file_path=str(path))
+            rec = parse_game(d, me=settings.me, file_path=str(path))
         except (KeyError, ValueError, TypeError, AttributeError) as exc:
             print(f"rio: skipping malformed {path.name}: {exc!r}", file=sys.stderr)
             result.skipped += [p.name for p, *_ in cands]

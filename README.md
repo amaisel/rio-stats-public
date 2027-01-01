@@ -1,6 +1,6 @@
 # Rio Stats
 
-Explore [Project Rio](https://projectrio.app) baseball statistics in a dashboard and through a Python CLI. Rio Stats covers batting, pitching, fielding, play-by-play, and game replays.
+Independent fan-made analytics for Mario Superstar Baseball, using [Project Rio](https://projectrio.app) decoded stat files. Rio Stats covers batting, pitching, fielding, play-by-play, and game replays. No affiliation with Nintendo or Project Rio.
 
 ## Hosted demo
 
@@ -33,16 +33,17 @@ To serve the demo on a host, use `uv run rio serve --host 0.0.0.0 --port 8765` a
 
 ## Analyze your own games locally
 
-Set `RIO_STATS_DIR` to the folder containing your decoded Project Rio files and `RIO_ME` to the player name Rio records for you. SQLite databases and raw community cache files are written under `data/` by default. Set `RIO_DATA_DIR` to store them elsewhere.
+Set `RIO_STATS_DIR` to the folder containing your decoded Project Rio files and `RIO_ME` to the player name Rio records for you. SQLite databases and model snapshots are written under `data/` by default. Set `RIO_DATA_DIR` to store them elsewhere.
 
 ```sh
 export RIO_STATS_DIR="/path/to/Project Rio/StatFiles/MarioSuperstarBaseball"
 export RIO_ME="your Project Rio name"
 uv run rio ingest
+uv run rio baselines
 uv run rio serve --local
 ```
 
-The local dashboard binds to the loopback interface. For community comparisons, run `uv run rio sync-community` to fetch Project Rio game data and build baselines locally. Use `--mode 79` for Base Game + QoL, and `--limit` or `--since` to bound a sync. Imported stat files and the raw community cache can contain player names and game identifiers. Keep those files and the generated databases private.
+The local dashboard binds to the loopback interface. This release accepts decoded Project Rio exports. Raw community sync is disabled. Imported stat files and databases can contain player names and game identifiers. Keep them private.
 
 The CLI also provides JSON and table output, including `rio hitting`, `rio pitching --overall`, `rio fielding`, `rio audit re24`, and `rio wp-check`. Run `uv run rio --help` for the full list.
 
@@ -55,7 +56,7 @@ The CLI also provides JSON and table output, including `rio hitting`, `rio pitch
 - **Fielding** estimates runs saved through range, throws, and double plays, with comparisons by position. Small batting, pitching, and fielding samples are regressed toward the reference rates.
 - **Game and season views** combine these models with pitch sequencing, replay trajectories, scoring summaries, and achievement tracking.
 
-In local mode, baselines use the selected community rule set when it has enough games and pool across rule sets when the sample is thin. The app uses the imported games to calibrate league rates and scoring. In the demo, references to “community” in the dashboard mean the synthetic reference pool.
+In local mode, `rio baselines` fits the models on your decoded games. Small samples leave some estimates unavailable or uncertain. In the demo, references to “community” in the dashboard mean the synthetic reference pool.
 
 ## Verification
 

@@ -1,16 +1,8 @@
-"""Normalize a Project Rio stat file (decoded or raw) into table rows.
-
-Local files are read in their decoded form (names already resolved); community
-files from the Project Rio API arrive raw (numeric codes). Both produce the same
-GameRecord, whose dict keys are exactly the SQLite column names in db.py.
-"""
+"""Normalize a decoded Project Rio stat file into SQLite rows."""
 
 import re
 import time
 from dataclasses import dataclass, field
-
-from . import codes
-from .codes import name
 
 GAME_COLS = (
     "game_id", "source", "start_ts", "end_ts", "stadium", "away_player", "home_player",
@@ -58,29 +50,18 @@ EVENT_COLS = (
     "pitch_type", "charge_type", "star_pitch", "pitch_speed", "in_zone", "contact",
 )
 
-# Bump when parsing changes what lands in the tables: the next ingest re-parses every
-# local game. Community games keep the parse they were synced with.
-PARSE_VERSION = 13
+# Bump when parsing changes what lands in the tables so ingest re-reads the files.
+PARSE_VERSION = 14
 
-# Rio 2.3 changed several codes or their meanings. Keep the legacy tables for
-# earlier games, including older records recreated by the community API.
-RESULT_OF_AB_23 = {
-    **codes.RESULT_OF_AB, 5: "Caught line-drive", 6: "Caught",
-    11: "Error", 12: "Batter safe, throw elsewhere",
-}
-CONTACT_SECONDARY_23 = {
-    **codes.CONTACT_SECONDARY, 11: "Error", 12: "Batter safe, throw elsewhere", 255: "None",
-}
-CHARGE_TYPE_23 = {**codes.CHARGE_TYPE, 1: "Charged Captain Star"}
 MOONSHOT_CODES = {"None": 0, "Moonshot": 1, "Failed Moonshot": 2}
 
-# stat-file key -> (column, kind); kind: "f" float, "i" int, or a codes table
+# stat-file key -> (column, kind), with names already decoded by Project Rio
 CONTACT_FIELDS = {
-    "Type of Contact": ("contact_type", codes.CONTACT_TYPE),
+    "Type of Contact": ("contact_type", "label"),
     "Charge Power Up": ("charge_power_up", "f"),
     "Charge Power Down": ("charge_power_down", "f"),
     "Star Swing Five-Star": ("star_swing_five_star", "i"),
-    "Input Direction - Push/Pull": ("push_pull", codes.PUSH_PULL),
+    "Input Direction - Push/Pull": ("push_pull", "label"),
     "Frame of Swing Upon Contact": ("frame_of_swing", "f"),
     "Ball Power": ("ball_power", "f"),
     "Vert Angle": ("vert_angle", "f"),
@@ -95,26 +76,26 @@ CONTACT_FIELDS = {
     "Ball Landing Position - Z": ("landing_z", "f"),
     "Ball Max Height": ("max_height", "f"),
     "Ball Hang Time": ("hang_time", "f"),
-    "Contact Result - Primary": ("primary_result", codes.CONTACT_PRIMARY),
-    "Contact Result - Secondary": ("secondary_result", codes.CONTACT_SECONDARY),
+    "Contact Result - Primary": ("primary_result", "label"),
+    "Contact Result - Secondary": ("secondary_result", "label"),
 }
 # The fielder who first played the ball ("First Fielder" inside Contact).
 FIELDER_FIELDS = {
-    "Fielder Position": ("fielder_pos", codes.FIELDER_POSITION),
-    "Fielder Character": ("fielder_char", codes.CHAR_NAME),
-    "Fielder Action": ("fielder_action", codes.FIELDER_ACTION),
+    "Fielder Position": ("fielder_pos", "label"),
+    "Fielder Character": ("fielder_char", "label"),
+    "Fielder Action": ("fielder_action", "label"),
     "Fielder Jump": ("fielder_jump", "i"),
-    "Fielder Bobble": ("fielder_bobble", codes.FIELDER_BOBBLE),
+    "Fielder Bobble": ("fielder_bobble", "label"),
     "Fielder Position - X": ("fielder_x", "f"),
     "Fielder Position - Z": ("fielder_z", "f"),
 }
 PITCH_FIELDS = {
-    "Pitch Type": ("pitch_type", codes.PITCH_TYPE),
-    "Charge Type": ("charge_type", codes.CHARGE_TYPE),
+    "Pitch Type": ("pitch_type", "label"),
+    "Charge Type": ("charge_type", "label"),
     "Star Pitch": ("star_pitch", "i"),
     "Pitch Speed": ("pitch_speed", "f"),
     "In Strikezone": ("in_zone", "i"),
-    "Type of Swing": ("swing_type", codes.SWING_TYPE),
+    "Type of Swing": ("swing_type", "label"),
     # On the pitch, even when the swing misses. Stored on the contact row: where the bat was
     # when it met the ball. Metres, the same field scale as a landing point.
     "Bat Contact Pos - X": ("bat_x", "f"),
@@ -190,11 +171,19 @@ def stat_game_id(stat: dict) -> int:
     return int(value)
 
 
-def _num(v, kind):
+def _label(value) -> str:
+    if value is None:
+        return "code:None"
+    if not isinstance(value, str) or value.strip().lstrip("+-").isdecimal():
+        raise ValueError("Use a decoded Project Rio export with text labels. Raw numeric codes are unsupported.")
+    return value
+
+
+def _value(v, kind):
     if v is None or v == "":
         return None
-    if isinstance(kind, dict):
-        return name(kind, v)
+    if kind == "label":
+        return _label(v)
     try:
         return float(v) if kind == "f" else int(float(v))
     except (TypeError, ValueError):
@@ -216,9 +205,9 @@ def _roster(d: dict) -> dict[tuple[str, int], dict]:
 EVENT_PITCH_FIELDS = ("Pitch Type", "Charge Type", "Star Pitch", "Pitch Speed", "In Strikezone")
 
 
-def _pitch_cols(pitch: dict | None, pitch_fields: dict) -> dict:
+def _pitch_cols(pitch: dict | None) -> dict:
     """The pitch's own fields for its events row. None without a Pitch (a pickoff throw)."""
-    out = {pitch_fields[k][0]: (_num(pitch.get(k), pitch_fields[k][1]) if pitch else None)
+    out = {PITCH_FIELDS[k][0]: (_value(pitch.get(k), PITCH_FIELDS[k][1]) if pitch else None)
            for k in EVENT_PITCH_FIELDS}
     out["contact"] = int(bool(pitch.get("Contact"))) if pitch else None
     return out
@@ -235,15 +224,15 @@ def _ended_pa(e: dict, nxt: dict | None = None) -> bool:
     unless the next event is the same batter in the same half with the same outs and
     a higher count: Rio can tag a foul ball Fair and show the batter running even
     though the PA continues."""
-    if name(codes.RESULT_OF_AB, e.get("Result of AB")) != "None":
+    if _label(e.get("Result of AB")) != "None":
         return True
     if nxt and all(int(nxt[k]) == int(e[k]) for k in ("Inning", "Half Inning", "Batter Roster Loc", "Outs")) \
             and int(nxt["Balls"]) + int(nxt["Strikes"]) > int(e["Balls"]) + int(e["Strikes"]):
         return False
     batter = e.get("Runner Batter") or {}
     contact = (e.get("Pitch") or {}).get("Contact") or {}
-    primary = name(codes.CONTACT_PRIMARY, contact.get("Contact Result - Primary")) if contact else None
-    return _num(batter.get("Runner Result Base"), "i") in (1, 2, 3, 4, BATTER_OUT) and primary != "Foul"
+    primary = _label(contact.get("Contact Result - Primary")) if contact else None
+    return _value(batter.get("Runner Result Base"), "i") in (1, 2, 3, 4, BATTER_OUT) and primary != "Foul"
 
 
 def _after_play(e: dict) -> tuple[int, int, int, dict[int, object]]:
@@ -255,7 +244,7 @@ def _after_play(e: dict) -> tuple[int, int, int, dict[int, object]]:
         r = e.get(slot)
         if not r:
             continue
-        base = _num(r.get("Runner Result Base"), "i")
+        base = _value(r.get("Runner Result Base"), "i")
         if base == 4:
             runs += 1
         elif base in (1, 2, 3):
@@ -301,7 +290,7 @@ def repair_stale_events(events: list[dict]) -> list[dict]:
 
 
 def _put_out(runner: dict) -> bool:
-    return runner.get("Out Type") is not None and name(codes.OUT_TYPE, runner["Out Type"]) != "None"
+    return runner.get("Out Type") is not None and _label(runner["Out Type"]) != "None"
 
 
 def pa_outcome(result: str, batter: dict | None, outs_on_play: int = 0, runners: tuple[dict, ...] = ()) -> str:
@@ -319,7 +308,7 @@ def pa_outcome(result: str, batter: dict | None, outs_on_play: int = 0, runners:
     counts it as a Successful Bunt, not a hit), a fielder's choice when he reached and
     a runner was out, and a sacrifice otherwise.
     """
-    result_base = _num(batter.get("Runner Result Base"), "i") if batter else None
+    result_base = _value(batter.get("Runner Result Base"), "i") if batter else None
     runner_out = any(_put_out(r) for r in runners)
     if result in HIT_OUTCOMES:
         return HIT_OUTCOMES[result]
@@ -342,7 +331,7 @@ def pa_outcome(result: str, batter: dict | None, outs_on_play: int = 0, runners:
     if result == "Batter safe, throw elsewhere":
         return "FC"
     if result == "Out" and outs_on_play:
-        batter_safe = batter and name(codes.OUT_TYPE, batter.get("Out Type")) == "None"
+        batter_safe = batter and _label(batter.get("Out Type")) == "None"
         if batter_safe or (outs_on_play == 1 and runner_out):
             return "FC"
     if result in OUT_RESULTS:
@@ -361,18 +350,10 @@ def pa_outcome(result: str, batter: dict | None, outs_on_play: int = 0, runners:
 def parse_game(
     d: dict,
     *,
-    source: str,
     me: str | None,
     file_path: str | None = None,
-    tag_set_id: int | None = None,
 ) -> GameRecord:
     game_id = stat_game_id(d)
-    modern = uses_23_format(d.get("Version"))
-    result_codes = RESULT_OF_AB_23 if modern else codes.RESULT_OF_AB
-    pitch_fields = {**PITCH_FIELDS, "Charge Type": ("charge_type", CHARGE_TYPE_23)} if modern else PITCH_FIELDS
-    contact_fields = {
-        **CONTACT_FIELDS, "Contact Result - Secondary": ("secondary_result", CONTACT_SECONDARY_23),
-    } if modern else CONTACT_FIELDS
     away, home = (PLAYER_ALIASES.get(d[k], d[k]) for k in ("Away Player", "Home Player"))
     raw_events = d.get("Events") or []
     if isinstance(raw_events, dict):
@@ -381,10 +362,10 @@ def parse_game(
 
     game = {
         "game_id": game_id,
-        "source": source,
+        "source": "local",
         "start_ts": _epoch(d.get("Date - Start")),
         "end_ts": _epoch(d.get("Date - End")),
-        "stadium": name(codes.STADIUM, d.get("StadiumID")),
+        "stadium": _label(d.get("StadiumID")),
         "away_player": away,
         "home_player": home,
         "away_score": int(d["Away Score"]),
@@ -393,7 +374,7 @@ def parse_game(
         "innings_played": int(d.get("Innings Played", 0)),
         "quitter": _quitter(d.get("Quitter Team")),
         "netplay": int(bool(d.get("Netplay"))),
-        "tag_set_id": tag_set_id if tag_set_id is not None else d.get("TagSetID"),
+        "tag_set_id": d.get("TagSetID"),
         "version": d.get("Version"),
         "my_side": "away" if me and away == me else "home" if me and home == me else None,
         "file_path": file_path,
@@ -406,11 +387,11 @@ def parse_game(
     for (team, loc), entry in sorted(roster.items()):
         row = {
             "game_id": game_id, "team": team, "roster_loc": loc, "player": players[team],
-            "char": name(codes.CHAR_NAME, entry.get("CharID")),
+            "char": _label(entry.get("CharID")),
             "captain": int(bool(entry.get("Captain"))),
             "superstar": int(bool(entry.get("Superstar"))),
-            "fielding_hand": name(codes.HAND, entry.get("Fielding Hand")),
-            "batting_hand": name(codes.HAND, entry.get("Batting Hand")),
+            "fielding_hand": _label(entry.get("Fielding Hand")),
+            "batting_hand": _label(entry.get("Batting Hand")),
         }
         off, dfn = entry.get("Offensive Stats", {}), entry.get("Defensive Stats", {})
         row.update({col: int(off.get(k, 0) or 0) for k, col in OFFENSE.items()})
@@ -421,7 +402,7 @@ def parse_game(
 
     def char_at(team: str, loc) -> str | None:
         entry = roster.get((team, int(loc))) if loc is not None else None
-        return name(codes.CHAR_NAME, entry.get("CharID")) if entry else None
+        return _label(entry.get("CharID")) if entry else None
 
     final = {"away": game["away_score"], "home": game["home_score"]}
     for i, e in enumerate(raw_events):
@@ -430,7 +411,7 @@ def parse_game(
         nxt = raw_events[i + 1] if i + 1 < len(raw_events) else None
         score_now = int(e[f"{bat.title()} Score"])
         score_next = int(nxt[f"{bat.title()} Score"]) if nxt else final[bat]
-        result = name(result_codes, e.get("Result of AB"))
+        result = _label(e.get("Result of AB"))
         batter = e.get("Runner Batter")
         contact = (e.get("Pitch") or {}).get("Contact") or {}
         # Rio occasionally records nothing at all for a play (no result, no out): the
@@ -447,44 +428,41 @@ def parse_game(
             "game_id": game_id, "event_num": event_num, "inning": int(e["Inning"]), "half": half,
             "batting_team": bat, "outs": int(e["Outs"]), "balls": int(e["Balls"]),
             "strikes": int(e["Strikes"]), "away_score": int(e["Away Score"]),
-            "home_score": int(e["Home Score"]), "away_stars": _num(e.get("Away Stars"), "i"),
-            "home_stars": _num(e.get("Home Stars"), "i"), "star_chance": _num(e.get("Star Chance"), "i"),
+            "home_score": int(e["Home Score"]), "away_stars": _value(e.get("Away Stars"), "i"),
+            "home_stars": _value(e.get("Home Stars"), "i"), "star_chance": _value(e.get("Star Chance"), "i"),
             "pitcher_char": char_at(fld, e.get("Pitcher Roster Loc")), "pitcher_player": players[fld],
             "batter_char": char_at(bat, e.get("Batter Roster Loc")), "batter_player": players[bat],
             "catcher_char": char_at(fld, e.get("Catcher Roster Loc")),
-            "pitcher_roster_loc": _num(e.get("Pitcher Roster Loc"), "i"),
-            "batter_roster_loc": _num(e.get("Batter Roster Loc"), "i"),
-            "pitcher_stamina": _num(e.get("Pitcher Stamina"), "i"),
-            "chem_links": _num(e.get("Chemistry Links on Base"), "i"),
-            "rbi": _num(e.get("RBI"), "i") or 0,
-            "outs_on_play": _num(e.get("Num Outs During Play"), "i") or 0,
+            "pitcher_roster_loc": _value(e.get("Pitcher Roster Loc"), "i"),
+            "batter_roster_loc": _value(e.get("Batter Roster Loc"), "i"),
+            "pitcher_stamina": _value(e.get("Pitcher Stamina"), "i"),
+            "chem_links": _value(e.get("Chemistry Links on Base"), "i"),
+            "rbi": _value(e.get("RBI"), "i") or 0,
+            "outs_on_play": _value(e.get("Num Outs During Play"), "i") or 0,
             "result_of_ab": result, "base_state_before": base_state,
             "runs_on_play": score_next - score_now, "pa_end": int(is_pa),
-            "pa_outcome": pa_outcome(result, batter, _num(e.get("Num Outs During Play"), "i") or 0, on_base)
+            "pa_outcome": pa_outcome(result, batter, _value(e.get("Num Outs During Play"), "i") or 0, on_base)
             if is_pa else None,
-            # Rio's tracker logs a pickoff throw as an event with no pitch. The server's
-            # files drop Pitch on other events too, so community events can't tell.
-            "pickoff": int(not e.get("Pitch")) if source == "local" else None,
-            "swing": _num((e.get("Pitch") or {}).get("Type of Swing"), codes.SWING_TYPE),
+            # The decoded export logs a pickoff throw as an event with no pitch.
+            "pickoff": int(not e.get("Pitch")),
+            "swing": _value((e.get("Pitch") or {}).get("Type of Swing"), "label"),
             "inferred": 0,
-            **_pitch_cols(e.get("Pitch"), pitch_fields),
+            **_pitch_cols(e.get("Pitch")),
         })
 
         pitch = e.get("Pitch")
         if pitch and contact:
             row = {"game_id": game_id, "event_num": event_num}
-            for key, (col, kind) in pitch_fields.items():
-                row[col] = _num(pitch.get(key), kind)
-            for key, (col, kind) in contact_fields.items():
-                row[col] = _num(contact.get(key), kind)
+            for key, (col, kind) in PITCH_FIELDS.items():
+                row[col] = _value(pitch.get(key), kind)
+            for key, (col, kind) in CONTACT_FIELDS.items():
+                row[col] = _value(contact.get(key), kind)
             moonshot = contact.get("Star Swing Five-Star")
             if isinstance(moonshot, str) and moonshot in MOONSHOT_CODES:
                 row["star_swing_five_star"] = MOONSHOT_CODES[moonshot]
             fielder = contact.get("First Fielder") or {}
             for key, (col, kind) in FIELDER_FIELDS.items():
-                row[col] = _num(fielder.get(key), kind)
-            if source == "community":
-                _unswap_angles(row)
+                row[col] = _value(fielder.get(key), kind)
             rec.contacts.append(row)
 
         for key, slot in RUNNER_SLOTS.items():
@@ -493,15 +471,14 @@ def parse_game(
                 continue
             rec.runners.append({
                 "game_id": game_id, "event_num": event_num, "slot": slot,
-                "char": name(codes.CHAR_NAME, r.get("Runner Char Id")),
-                "initial_base": _num(r.get("Runner Initial Base"), "i"),
-                "result_base": _num(r.get("Runner Result Base"), "i"),
-                "out_type": name(codes.OUT_TYPE, r.get("Out Type")),
-                "out_location": _num(r.get("Out Location"), "i"),
-                "steal": name(codes.STEAL, r.get("Steal")),
+                "char": _label(r.get("Runner Char Id")),
+                "initial_base": _value(r.get("Runner Initial Base"), "i"),
+                "result_base": _value(r.get("Runner Result Base"), "i"),
+                "out_type": _label(r.get("Out Type")),
+                "out_location": _value(r.get("Out Location"), "i"),
+                "steal": _label(r.get("Steal")),
             })
-    if source == "local":
-        fill_skipped_pas(rec, raw_events)
+    fill_skipped_pas(rec, raw_events)
     credit_dropped_final_pa(rec)
     return rec
 
@@ -533,9 +510,6 @@ def fill_skipped_pas(rec: GameRecord, raw_events: list[dict]) -> int:
         fk = ("home" if e["batting_team"] == "away" else "away", e["pitcher_roster_loc"])
         faced[fk] = faced.get(fk, 0) + 1
 
-    def name_of(c):
-        return name(codes.CHAR_NAME, c)
-
     inserts = []  # (index of a in rec.events, stand-in event, its runner rows)
     for i in range(len(rec.events) - 1):
         a, b = rec.events[i], rec.events[i + 1]
@@ -562,7 +536,7 @@ def fill_skipped_pas(rec: GameRecord, raw_events: list[dict]) -> int:
             continue
         # Where b finds each runner, by character (b's own batter isn't on a base yet).
         at_b = {rb[f"Runner {n}B"].get("Runner Char Id"): n for n in (1, 2, 3) if rb.get(f"Runner {n}B")}
-        names_at_b = {name_of(c): n for c, n in at_b.items()}
+        names_at_b = {_label(c): n for c, n in at_b.items()}
         on_at_b = box["char"] in names_at_b
         outcome = next((o for o, col in SKIPPED_PA_BOX.items()
                         if box[col] - logged_by.get(key, {}).get(o, 0) == 1), None)
@@ -614,7 +588,7 @@ def fill_skipped_pas(rec: GameRecord, raw_events: list[dict]) -> int:
                 end, scored = 4, scored + 1
             else:
                 end = BATTER_OUT
-            runner_rows.append({**base, "slot": f"{n}B", "char": name_of(cid), "initial_base": n,
+            runner_rows.append({**base, "slot": f"{n}B", "char": _label(cid), "initial_base": n,
                                 "result_base": end, "out_type": "None", "out_location": None, "steal": "None"})
         runner_rows.append({**base, "slot": "batter", "char": batter_char, "initial_base": 0,
                             "result_base": batter_base, "out_type": "None", "out_location": None,
@@ -713,57 +687,3 @@ def credit_dropped_final_pa(rec: GameRecord) -> bool:
         pitcher["runs_allowed"] += runs
         pitcher["earned_runs"] += runs
     return True
-
-
-def _unswap_angles(row: dict) -> None:
-    """The Project Rio server stores vertical and horizontal angles swapped: in its
-    files "Vert Angle" tracks spray direction and "Horiz Angle" tracks launch height,
-    while the files Rio writes locally have them the right way round."""
-    row["vert_angle"], row["horiz_angle"] = row["horiz_angle"], row["vert_angle"]
-
-
-# /landing_data/ field -> (contacts column, kind)
-LANDING_FIELDS = {
-    "pitch_type": ("pitch_type", codes.PITCH_TYPE),
-    "charge_pitch_type": ("charge_type", codes.CHARGE_TYPE),
-    "type_of_swing": ("swing_type", codes.SWING_TYPE),
-    "type_of_contact": ("contact_type", codes.CONTACT_TYPE),
-    "charge_power_up": ("charge_power_up", "f"),
-    "charge_power_down": ("charge_power_down", "f"),
-    "frame_of_swing": ("frame_of_swing", "f"),
-    "ball_power": ("ball_power", "f"),
-    "ball_vert_angle": ("horiz_angle", "f"),  # swapped by the server: see _unswap_angles
-    "ball_horiz_angle": ("vert_angle", "f"),
-    "contact_absolute": ("contact_absolute", "f"),
-    "contact_quality": ("contact_quality", "f"),
-    "ball_x_velocity": ("velocity_x", "f"),
-    "ball_y_velocity": ("velocity_y", "f"),
-    "ball_z_velocity": ("velocity_z", "f"),
-    "ball_x_landing_pos": ("landing_x", "f"),
-    "ball_y_landing_pos": ("landing_y", "f"),
-    "ball_z_landing_pos": ("landing_z", "f"),
-    "ball_max_height": ("max_height", "f"),
-    "ball_hang_time": ("hang_time", "f"),
-    "final_result": ("secondary_result", codes.RESULT_OF_AB),
-    "fielder_position": ("fielder_pos", codes.FIELDER_POSITION),
-    "fielder_char_id": ("fielder_char", codes.CHAR_NAME),
-    "fielder_jump": ("fielder_jump", "i"),
-    "fielder_x_pos": ("fielder_x", "f"),
-    "fielder_z_pos": ("fielder_z", "f"),
-    "bat_x_contact_pos": ("bat_x", "f"),
-    "bat_z_contact_pos": ("bat_z", "f"),
-}
-
-
-def contact_from_landing(row: dict, version: str | None = None) -> dict:
-    """Map one /landing_data/ row to a contacts row (same columns as stat-file contacts)."""
-    out = {c: None for c in CONTACT_COLS}
-    out["game_id"], out["event_num"] = int(row["game_id"]), int(row["event_num"])
-    fields = {
-        **LANDING_FIELDS,
-        "charge_pitch_type": ("charge_type", CHARGE_TYPE_23),
-        "final_result": ("secondary_result", RESULT_OF_AB_23),
-    } if uses_23_format(version) else LANDING_FIELDS
-    for key, (col, kind) in fields.items():
-        out[col] = _num(row.get(key), kind)
-    return out

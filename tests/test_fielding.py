@@ -206,11 +206,3 @@ def test_a_homer_over_the_wall_is_nobodys_ball():
     ground = {"fielder_char": "Yoshi", "fielder_pos": "CF", "landing_y": 0.1}
     assert list(_balls([ev], {1: stands})) == []
     assert [c for _, _, c, _ in _balls([ev], {1: ground})] == [ground]
-
-
-def test_char_positions_backfill_waits_for_the_raw_cache(tmp_path):
-    from rio_stats.community import backfill_char_positions
-    from rio_stats.db import connect, get_meta
-    conn = connect(tmp_path / "c.db")
-    assert backfill_char_positions(conn, tmp_path / "missing") == 0
-    assert not get_meta(conn, "char_positions")

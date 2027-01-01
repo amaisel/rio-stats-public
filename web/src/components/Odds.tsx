@@ -354,7 +354,7 @@ export function OddsPanel({ detail, selectedEvent, onWatch }: {
     return (
       <section className="panel">
         <div className="panel-head"><h2>What were the odds?</h2></div>
-        <p className="muted">Odds need community baselines: run <code>rio sync-community</code> to see how likely each ball was to fall in.</p>
+        <p className="muted">Fit baselines with <code>rio baselines</code> to estimate how likely each ball was to fall in.</p>
       </section>
     );
   }

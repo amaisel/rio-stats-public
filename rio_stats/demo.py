@@ -181,16 +181,16 @@ def make_game(game_id: int, rng: Random) -> dict:
 
 def prepare_demo(directory: Path) -> Settings:
     """Build the demo exclusively from generated data in the supplied directory."""
-    settings = Settings(directory, DEMO_TEAM, directory, 8765, "", directory)
+    settings = Settings(stats_dir=directory, me=DEMO_TEAM, data_dir=directory, port=8765, games_dir=directory)
     rng = Random(3401)
     with closing(connect(settings.local_db)) as season:
         for game_id in range(1, 17):
-            write_game(season, parse_game(make_game(game_id, rng), source="local", me=DEMO_TEAM))
+            write_game(season, parse_game(make_game(game_id, rng), me=DEMO_TEAM))
 
     with closing(connect(Path(":memory:"))) as reference:
         for game_id in range(1001, 1161):
-            game = parse_game(make_game(game_id, rng), source="local", me=None)
-            # The generated telemetry already uses the decoded angle convention.
+            game = parse_game(make_game(game_id, rng), me=None)
+            # Include this game in the reference fielding totals.
             game.game["source"] = "community"
             write_game(reference, game)
         model = compute_baselines([reference], tag_set=None)
