@@ -1,0 +1,17 @@
+data/
+games/
+.env
+.env.*
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+*.db-shm
+*.db-wal
+decoded.*.json
+quit.decode.*.json
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+.DS_Store
