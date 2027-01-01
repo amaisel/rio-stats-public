@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { fetchDemo } from "./staticDemo";
 
 export type Side = "away" | "home";
 export type Result = "W" | "L" | "T" | null;
@@ -703,7 +704,7 @@ export class ApiError extends Error {
 }
 
 export async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(path);
+  const res = await (import.meta.env.MODE === "pages" ? fetchDemo(path) : fetch(path));
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -737,7 +738,7 @@ export function useApi<T>(path: string | null, pollMs?: number) {
         .catch((e) => alive && setState((s) => ({ path, data: s.path === path ? s.data : null, error: e })));
     };
     load();
-    const timer = pollMs ? window.setInterval(load, pollMs) : undefined;
+    const timer = pollMs && import.meta.env.MODE !== "pages" ? window.setInterval(load, pollMs) : undefined;
     return () => {
       alive = false;
       if (timer) window.clearInterval(timer);

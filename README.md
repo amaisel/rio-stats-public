@@ -2,6 +2,20 @@
 
 Explore [Project Rio](https://projectrio.app) baseball statistics in a dashboard and through a Python CLI. Rio Stats covers batting, pitching, fielding, play-by-play, and game replays.
 
+## Hosted demo
+
+[Explore the synthetic demo](https://amaisel.github.io/rio-stats-public/). The static site uses precomputed responses from the same synthetic-data Python pipeline; filtering, charts, and replays run in the browser, with no personal data or running backend.
+
+To reproduce the static build after installing dependencies:
+
+```sh
+npm --prefix web run build:pages
+TZ=UTC uv run --locked python scripts/export_demo.py
+python -m http.server 8000 --directory web/dist
+```
+
+Open http://localhost:8000 to preview the static demo.
+
 ## Run the demo
 
 Requires Python 3.12, uv, and Node.js 22.18 or newer.

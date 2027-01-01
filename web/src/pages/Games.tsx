@@ -113,7 +113,7 @@ export function Games() {
     <div className="stack">
       <PageHead
         title="Games"
-        intro={<>Every game Project Rio has recorded on this Mac, newest night first. Your record at each park is on the <Link to="/team">Team</Link> page.</>}
+        intro={<>{import.meta.env.MODE === "pages" ? "Every simulated demo game, newest night first." : "Every game Project Rio has recorded on this Mac, newest night first."} Your record at each park is on the <Link to="/team">Team</Link> page.</>}
         actions={
           <div className="seg" role="group" aria-label="View">
             <button aria-pressed={view === "nights"} onClick={() => setParam("view", "")}>By night</button>

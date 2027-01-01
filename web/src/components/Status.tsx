@@ -7,7 +7,7 @@ export function Loading() {
 
 export function ErrorBox({ error }: { error: Error }) {
   const status = error instanceof ApiError ? error.status : null;
-  let hint: ReactNode = "Check that `uv run rio serve` is running.";
+  let hint: ReactNode = import.meta.env.MODE === "pages" ? "Try refreshing the demo." : "Check that `uv run rio serve` is running.";
   if (status === 503) hint = "Set RIO_STATS_DIR to your Project Rio StatFiles folder and restart the server.";
   if (status === 404) hint = "That item isn't in your stats yet.";
   return (

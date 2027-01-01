@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, HashRouter, Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { useApi } from "./api";
 import { Character } from "./pages/Character";
 import { Characters } from "./pages/Characters";
@@ -107,10 +107,12 @@ function App() {
   );
 }
 
+const Router = import.meta.env.MODE === "pages" ? HashRouter : BrowserRouter;
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter>
+    <Router>
       <App />
-    </BrowserRouter>
+    </Router>
   </StrictMode>,
 );
